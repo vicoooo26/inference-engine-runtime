@@ -19,6 +19,9 @@ from patio.config import DEFAULT_PATIO_PORT, EXCLUDE_ENDPOINTS, EXIT_EVENT
 from patio.logger import configure_logging, init_logger
 
 from patio.metrics.engine_collector import EngineCollector
+from patio.metrics.fpm import FpmBridge
+from patio.metrics.kv_events import KvEventBridge
+from patio.metrics.load_snapshot import LoadPoller
 from patio.metrics.engine_metric_rules import get_metric_standard_rules
 from patio.metrics.metrics import REQUEST_COUNT, REQUEST_LATENCY, patio_registry
 
@@ -171,6 +174,60 @@ def _configure_event_application(
     )
 
 
+def _resolve_fpm_enabled(flag: str | None) -> bool:
+    if flag is not None:
+        return flag == "on"
+    return os.getenv("PATIO_FPM_ENABLED", "false").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+        "on",
+    )
+
+
+def _start_fpm_bridge(logger) -> None:
+    settings = envs.get_fpm_settings()
+    if not settings["ipc_base"]:
+        logger.error("FPM enabled but FPM_IPC_BASE is not set")
+        sys.exit(1)
+    FpmBridge(
+        patio_registry,
+        ipc_base=settings["ipc_base"],
+        dp_ranks=settings["dp_ranks"],
+        max_age=settings["max_age_seconds"],
+    ).start()
+
+
+def _resolve_plane_enabled(flag: str | None, env_var: str) -> bool:
+    if flag is not None:
+        return flag == "on"
+    return os.getenv(env_var, "false").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+        "on",
+    )
+
+
+def _start_load_poller(logger) -> None:
+    settings = envs.get_load_settings()
+    LoadPoller(
+        patio_registry,
+        engine_endpoint=settings["engine_endpoint"],
+        interval=settings["interval_seconds"],
+        max_age=settings["max_age_seconds"],
+    ).start()
+
+
+def _start_kv_bridge(logger) -> None:
+    settings = envs.get_kv_settings()
+    KvEventBridge(
+        patio_registry,
+        sub_endpoint=settings["sub_endpoint"],
+        relay_endpoint=settings["relay_endpoint"],
+    ).start()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run patio runtime server")
     parser.add_argument(
@@ -197,6 +254,24 @@ def main():
         help="Enable to scrape engine metrics",
     )
     parser.add_argument(
+        "--fpm",
+        choices=["on", "off"],
+        default=None,
+        help="FPM observation plane; overrides PATIO_FPM_ENABLED (flag > env > default off)",
+    )
+    parser.add_argument(
+        "--load",
+        choices=["on", "off"],
+        default=None,
+        help="Load observation plane; overrides PATIO_LOAD_ENABLED (flag > env > default off)",
+    )
+    parser.add_argument(
+        "--kv",
+        choices=["on", "off"],
+        default=None,
+        help="KV observation plane; overrides PATIO_KV_ENABLED (flag > env > default off)",
+    )
+    parser.add_argument(
         "--log-level",
         type=str,
         default="INFO",
@@ -215,6 +290,15 @@ def main():
         sys.exit(1)
 
     _init_metrics(args.scrape_engine_metrics)
+
+    if _resolve_fpm_enabled(args.fpm):
+        _start_fpm_bridge(logger)
+
+    if _resolve_plane_enabled(args.load, "PATIO_LOAD_ENABLED"):
+        _start_load_poller(logger)
+
+    if _resolve_plane_enabled(args.kv, "PATIO_KV_ENABLED"):
+        _start_kv_bridge(logger)
 
     if args.instance_info and args.events_config:
         try:

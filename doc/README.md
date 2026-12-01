@@ -8,6 +8,7 @@ Welcome to the documentation for Patio, a Python runtime component for the RBGS 
 2. [Engine Components](engine.md) - Inference engine interfaces and implementations
 3. [Metrics](metrics.md) - Prometheus metrics collection and exposition
 4. [Topology](topo.md) - Distributed worker topology management
+5. [Event Callback & FPM Design](event_callback_fpm_design.md) - 事件回调语义契约与 FPM 观测平面设计（draft，关联 Proposal 0014）
 
 ## Overview
 
